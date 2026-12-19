@@ -525,7 +525,7 @@ static U64 perft(Board *b, int depth) {
         return 1;
     int list[MAX_MOVES];
     int n = gen_legal_moves(b, list);
-    if (depth == 1)
+    if (depth == 1 && g_perft_bulk)
         return (U64)n;
     U64 nodes = 0;
     Undo u;
@@ -604,7 +604,7 @@ static U64 a16_mobility(void *v, int color) {
         int r = (to >> 4) - 4, f = (to & 15) - 4;
         atk |= 1ULL << (r * 8 + f);
     }
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 static int a16_eval(void *v) {
@@ -629,8 +629,21 @@ static int a16_in_check(void *v) {
     return is_attacked(&w->b, w->b.king[w->b.turn], w->b.turn ^ 1);
 }
 
+/* captures + promotions only, for the quiescence search (derived from the
+   full legal list: this adapter has no separate pseudo-move generator) */
+static int a16_gen_caps(void *v, int *moves) {
+    A16 *w = v;
+    int all[MAX_MOVES];
+    int n = gen_legal_moves(&w->b, all);
+    int out = 0;
+    for (int i = 0; i < n; i++)
+        if (MV_CAP(all[i]) || MV_PROMO(all[i])) moves[out++] = all[i];
+    return out;
+}
+
 const Engine engine_16x16 = {
     "16x16",
     sizeof(A16), a16_init, a16_from_fen, a16_gen_legal, a16_mobility,
-    a16_make, a16_unmake, a16_perft, a16_move_uci, a16_eval, a16_in_check
+    a16_make, a16_unmake, a16_perft, a16_move_uci, a16_eval, a16_in_check,
+    a16_gen_caps
 };

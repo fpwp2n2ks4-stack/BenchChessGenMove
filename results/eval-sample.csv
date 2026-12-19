@@ -1,0 +1,3 @@
+mode,engine,fen,reps,time_s,evals_per_s,score
+eval,"8x8 Mailbox (square centric)","rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",50000,0.003214,15556938.000,0
+eval,"Magic Bitboards","rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",50000,0.000934,53533190.000,0

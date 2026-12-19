@@ -136,7 +136,8 @@ static void add_mv(int *mv, int *n, int from, int to, int pt, int pr, int cap,
     mv[(*n)++] = MV(from, to, pt, pr, cap, ca, ep);
 }
 
-static int gen_pseudo(const PL *b, int *mv) {
+/* caps_only: generate just captures, promotions and en passant (quiescence) */
+static int gen_pseudo(const PL *b, int *mv, int caps_only) {
     int n = 0;
     int me = b->turn, opp = me ^ 1;
     int mycol = (me == WHITE) ? WFLAG : BFLAG;
@@ -161,10 +162,10 @@ static int gen_pseudo(const PL *b, int *mv) {
                     add_mv(mv, &n, s, to, T_PAWN, T_KNIGHT, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_ROOK, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_BISHOP, 0, 0, 0);
-                } else {
+                } else if (!caps_only) {
                     add_mv(mv, &n, s, to, T_PAWN, 0, 0, 0, 0);
                 }
-                if (r == drank && b->sb[to + push] == EMPTY)
+                if (!caps_only && r == drank && b->sb[to + push] == EMPTY)
                     add_mv(mv, &n, s, to + push, T_PAWN, 0, 0, 0, 0);
             }
             for (int df = -1; df <= 1; df += 2) {
@@ -200,7 +201,7 @@ static int gen_pseudo(const PL *b, int *mv) {
                 if (tr < 0 || tr > 7 || tf < 0 || tf > 7) continue;
                 int to = (tr << 3) | tf;
                 int cap = b->sb[to];
-                if (!cap || PCOL(cap) == opcol)
+                if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
                     add_mv(mv, &n, s, to, T_KNIGHT, 0, cap ? TypeIdx[cap] : 0, 0, 0);
             }
         } else if (pt == T_KING) {
@@ -211,10 +212,10 @@ static int gen_pseudo(const PL *b, int *mv) {
                     if (tr < 0 || tr > 7 || tf < 0 || tf > 7) continue;
                     int to = (tr << 3) | tf;
                     int cap = b->sb[to];
-                    if (!cap || PCOL(cap) == opcol)
+                    if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
                         add_mv(mv, &n, s, to, T_KING, 0, cap ? TypeIdx[cap] : 0, 0, 0);
                 }
-            if (!attacked(b, king, opp)) {
+            if (!caps_only && !attacked(b, king, opp)) {
                 if (b->flags & (me == WHITE ? CASTLE_WK : CASTLE_BK)) {
                     if (b->sb[s + 1] == EMPTY && b->sb[s + 2] == EMPTY
                         && PCOL(b->sb[s + 3]) == mycol && PTYPE(b->sb[s + 3]) == ROOK
@@ -238,7 +239,8 @@ static int gen_pseudo(const PL *b, int *mv) {
                     int to = (tr << 3) | tf;
                     int cap = b->sb[to];
                     if (!cap) {
-                        add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
+                        if (!caps_only)
+                            add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
                     } else {
                         if (PCOL(cap) == opcol)
                             add_mv(mv, &n, s, to, pt, 0, TypeIdx[cap], 0, 0);
@@ -361,14 +363,11 @@ static void pl_unmake(void *v, int m) {
     b->turn = me;
 }
 
-static int pl_gen_legal(void *v, int *mv) {
-    PL *b = v;
+static int pl_legal_filter(PL *b, const int *pseudo, int n, int *mv) {
     int mover = b->turn, opp = mover ^ 1;
     int king = b->king[mover];
     int mycol = (mover == WHITE) ? WFLAG : BFLAG;
     int incheck = attacked(b, king, opp);
-    int pseudo[MAX_MOVES];
-    int n = gen_pseudo(b, pseudo);
 
     if (incheck) {
         int out = 0;
@@ -433,12 +432,27 @@ static int pl_gen_legal(void *v, int *mv) {
     return out;
 }
 
+static int pl_gen_legal(void *v, int *mv) {
+    PL *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 0);
+    return pl_legal_filter(b, pseudo, n, mv);
+}
+
+/* captures + promotions only, for the quiescence search */
+static int pl_gen_caps(void *v, int *mv) {
+    PL *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 1);
+    return pl_legal_filter(b, pseudo, n, mv);
+}
+
 static U64 pl_perft(void *v, int depth) {
     PL *b = v;
     if (depth == 0) return 1;
     int mv[MAX_MOVES];
     int n = pl_gen_legal(b, mv);
-    if (depth == 1) return (U64)n;
+    if (depth == 1 && g_perft_bulk) return (U64)n;
     U64 nodes = 0;
     for (int i = 0; i < n; i++) {
         pl_make(b, mv[i]);
@@ -481,11 +495,12 @@ static U64 pl_mobility(void *v, int color) {
     b->turn = save;
     U64 atk = 0;
     for (int i = 0; i < n; i++) atk |= 1ULL << MV_TO(mv[i]);
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 const Engine engine_plist = {
     "Piece-Lists",
     sizeof(PL), pl_init, pl_from_fen, pl_gen_legal, pl_mobility,
-    pl_make, pl_unmake, pl_perft, pl_move_uci, pl_eval, pl_in_check
+    pl_make, pl_unmake, pl_perft, pl_move_uci, pl_eval, pl_in_check,
+    pl_gen_caps
 };

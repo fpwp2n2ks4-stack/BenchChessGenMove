@@ -151,7 +151,8 @@ static void add_mv(int *mv, int *n, int from, int to, int pt, int pr, int cap,
     mv[(*n)++] = MV(from, to, pt, pr, cap, ca, ep);
 }
 
-static int gen_pseudo(const D7 *b, int *mv) {
+/* caps_only: generate just captures, promotions and en passant (quiescence) */
+static int gen_pseudo(const D7 *b, int *mv, int caps_only) {
     int n = 0;
     int me = b->turn, opp = me ^ 1;
     int push = (me == WHITE) ? 8 : -8;
@@ -160,11 +161,11 @@ static int gen_pseudo(const D7 *b, int *mv) {
     U64 own = 0, their = 0;
     for (int i = 0; i < 6; i++) { own |= b->by[me][i]; their |= b->by[opp][i]; }
     U64 occ = b->occ;
-    int king = __builtin_ctzll(b->by[me][5]);
+    int king = port_ctzll(b->by[me][5]);
 
     U64 pawns = b->by[me][0];
     while (pawns) {
-        int s = __builtin_ctzll(pawns);
+        int s = port_ctzll(pawns);
         pawns &= pawns - 1;
         int r = s >> 3, f = s & 7;
         int rr = r + (me == WHITE ? 1 : -1);
@@ -175,15 +176,15 @@ static int gen_pseudo(const D7 *b, int *mv) {
                 add_mv(mv, &n, s, to, T_PAWN, T_KNIGHT, 0, 0, 0);
                 add_mv(mv, &n, s, to, T_PAWN, T_ROOK, 0, 0, 0);
                 add_mv(mv, &n, s, to, T_PAWN, T_BISHOP, 0, 0, 0);
-            } else {
+            } else if (!caps_only) {
                 add_mv(mv, &n, s, to, T_PAWN, 0, 0, 0, 0);
-                if (r == drank && !(occ & (1ULL << (to + push))))
+                if (!caps_only && r == drank && !(occ & (1ULL << (to + push))))
                     add_mv(mv, &n, s, to + push, T_PAWN, 0, 0, 0, 0);
             }
         }
         U64 caps = pawn_att[me][s] & their;
         while (caps) {
-            int to2 = __builtin_ctzll(caps);
+            int to2 = port_ctzll(caps);
             caps &= caps - 1;
             int ct = cap_type(b, opp, to2);
             if (rr == prank) {
@@ -207,11 +208,11 @@ static int gen_pseudo(const D7 *b, int *mv) {
 
     U64 ns = b->by[me][T_KNIGHT - 1];
     while (ns) {
-        int s = __builtin_ctzll(ns);
+        int s = port_ctzll(ns);
         ns &= ns - 1;
-        U64 tgt = knight_att[s] & ~own;
+        U64 tgt = knight_att[s] & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_KNIGHT, 0, ct, 0, 0);
@@ -220,14 +221,14 @@ static int gen_pseudo(const D7 *b, int *mv) {
 
     {
         int s = king;
-        U64 tgt = king_att[s] & ~own;
+        U64 tgt = king_att[s] & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_KING, 0, ct, 0, 0);
         }
-        if (!attacked(b, king, opp)) {
+        if (!caps_only && !attacked(b, king, opp)) {
             if (b->flags & (me == WHITE ? CASTLE_WK : CASTLE_BK)) {
                 if (!(occ & ((1ULL << (s + 1)) | (1ULL << (s + 2))))
                     && (b->by[me][3] & (1ULL << (s + 3)))
@@ -245,11 +246,11 @@ static int gen_pseudo(const D7 *b, int *mv) {
 
     U64 rs = b->by[me][3];
     while (rs) {
-        int s = __builtin_ctzll(rs);
+        int s = port_ctzll(rs);
         rs &= rs - 1;
-        U64 tgt = rook_att(b, s) & ~own;
+        U64 tgt = rook_att(b, s) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_ROOK, 0, ct, 0, 0);
@@ -258,11 +259,11 @@ static int gen_pseudo(const D7 *b, int *mv) {
 
     U64 bs = b->by[me][T_BISHOP - 1];
     while (bs) {
-        int s = __builtin_ctzll(bs);
+        int s = port_ctzll(bs);
         bs &= bs - 1;
-        U64 tgt = bishop_att(b, s) & ~own;
+        U64 tgt = bishop_att(b, s) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_BISHOP, 0, ct, 0, 0);
@@ -271,11 +272,11 @@ static int gen_pseudo(const D7 *b, int *mv) {
 
     U64 qs = b->by[me][4];
     while (qs) {
-        int s = __builtin_ctzll(qs);
+        int s = port_ctzll(qs);
         qs &= qs - 1;
-        U64 tgt = (rook_att(b, s) | bishop_att(b, s)) & ~own;
+        U64 tgt = (rook_att(b, s) | bishop_att(b, s)) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_QUEEN, 0, ct, 0, 0);
@@ -375,19 +376,16 @@ static void d7_unmake(void *v, int m) {
     b->turn = me;
 }
 
-static int d7_gen_legal(void *v, int *mv) {
-    D7 *b = v;
+static int d7_legal_filter(D7 *b, const int *pseudo, int n, int *mv) {
     int mover = b->turn, opp = mover ^ 1;
-    int king = __builtin_ctzll(b->by[mover][5]);
+    int king = port_ctzll(b->by[mover][5]);
     int incheck = attacked(b, king, opp);
-    int pseudo[MAX_MOVES];
-    int n = gen_pseudo(b, pseudo);
 
     if (incheck) {
         int out = 0;
         for (int i = 0; i < n; i++) {
             d7_make(b, pseudo[i]);
-            if (!attacked(b, __builtin_ctzll(b->by[mover][5]), opp)) mv[out++] = pseudo[i];
+            if (!attacked(b, port_ctzll(b->by[mover][5]), opp)) mv[out++] = pseudo[i];
             d7_unmake(b, pseudo[i]);
         }
         return out;
@@ -452,12 +450,27 @@ static int d7_gen_legal(void *v, int *mv) {
     return out;
 }
 
+static int d7_gen_legal(void *v, int *mv) {
+    D7 *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 0);
+    return d7_legal_filter(b, pseudo, n, mv);
+}
+
+/* captures + promotions only, for the quiescence search */
+static int d7_gen_caps(void *v, int *mv) {
+    D7 *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 1);
+    return d7_legal_filter(b, pseudo, n, mv);
+}
+
 static U64 d7_perft(void *v, int depth) {
     D7 *b = v;
     if (depth == 0) return 1;
     int mv[MAX_MOVES];
     int n = d7_gen_legal(b, mv);
-    if (depth == 1) return (U64)n;
+    if (depth == 1 && g_perft_bulk) return (U64)n;
     U64 nodes = 0;
     for (int i = 0; i < n; i++) {
         d7_make(b, mv[i]);
@@ -480,7 +493,7 @@ static U64 d7_mobility(void *v, int color) {
     b->turn = save;
     U64 atk = 0;
     for (int i = 0; i < n; i++) atk |= 1ULL << MV_TO(mv[i]);
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 static int d7_eval(void *v) {
@@ -491,7 +504,7 @@ static int d7_eval(void *v) {
             U64 bb = b->by[c][t];
             int base = PieceValue[t + 1];
             while (bb) {
-                int sq = __builtin_ctzll(bb);
+                int sq = port_ctzll(bb);
                 bb &= bb - 1;
                 int psq = (c == BLACK) ? (sq ^ 56) : sq;
                 int val = base + PST[t][psq];
@@ -503,12 +516,13 @@ static int d7_eval(void *v) {
 
 static int d7_in_check(void *v) {
     const D7 *b = v;
-    int king = __builtin_ctzll(b->by[b->turn][T_KING - 1]);
+    int king = port_ctzll(b->by[b->turn][T_KING - 1]);
     return attacked(b, king, b->turn ^ 1);
 }
 
 const Engine engine_dumb7 = {
     "Dumb7Fill",
     sizeof(D7), d7_init, d7_from_fen, d7_gen_legal, d7_mobility,
-    d7_make, d7_unmake, d7_perft, d7_move_uci, d7_eval, d7_in_check
+    d7_make, d7_unmake, d7_perft, d7_move_uci, d7_eval, d7_in_check,
+    d7_gen_caps
 };

@@ -1,0 +1,15 @@
+# Search quality/benchmark suite
+# format: fen;depth;bm(optional uci);id(optional)
+# bm is checked only when non-empty. Use this for tactical/quality regression.
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1;7;;startpos
+r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1;7;;kiwipete
+r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10;7;;midgame
+8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1;6;;endgame-pawnrace
+r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1;6;;perft-pos4
+rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8;6;;perft-pos5
+6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1;4;e1e8;mate-in-1-rook
+r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4;4;h5f7;mate-in-1-scholar
+2rr2k1/5ppp/p2p4/1p1Pp3/4P3/1P2B3/P1b2PPP/2R2RK1 w - - 0 1;6;;tactical-trade
+r2q1rk1/pp2bppp/2n1pn2/2pp4/3P4/2P1PN2/PP1NBPPP/R1BQ1RK1 w - - 0 1;7;;qgd-structure
+4k3/8/8/8/8/8/4R3/4K3 w - - 0 1;5;;endgame-k-r
+r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 2 3;4;f3f7;mate-in-1-qf7

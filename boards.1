@@ -1,0 +1,271 @@
+.TH BOARDS 1 "2026-12-19" "boards" "User Commands"
+.SH NAME
+boards \- chess board representation benchmark harness
+(perft / eval / search / EPD suites, 18 engines)
+.SH SYNOPSIS
+.B boards
+.RI [ depth ]
+.RI [ fen ]
+.RB [ \-t ]
+.RB [ \-e " prefix" ]
+.RB [ \-M ]
+.RB [ \-\-csv " file" ]
+.RB [ \-\-no-bulk ]
+.br
+.B boards
+.B search
+.RI [ depth ]
+.RI [ fen ]
+.RB [ \-e " prefix" ]
+.RB [ \-\-csv " file" ]
+.RB [ \-\-runs " N" ]
+.RB [ \-\-warmup " N" ]
+.RB [ \-\-movetime-ms " MS" ]
+.RB [ \-\-max-nodes " N" ]
+.RB [ \-\-aspiration " CP" ]
+.br
+.B boards
+.B eval
+.RI [ reps ]
+.RI [ fen ]
+.RB [ \-e " prefix" ]
+.RB [ \-\-csv " file" ]
+.br
+.B boards
+.B suite
+.RI " perft|diff|search|all"
+.RI [ suite.epd ]
+.RB [ \-d " depth" ]
+.RB [ \-e " prefix" ]
+.RB [ \-\-moves-depth " N" ]
+.RB [ \-\-mobility-reps " N" ]
+.RB [ \-\-include-960 ]
+.RB [ \-\-csv " file" ]
+.RB [ \-\-runs " N" ]
+.RB [ \-\-warmup " N" ]
+.RB [ \-\-movetime-ms " MS" ]
+.RB [ \-\-max-nodes " N" ]
+.RB [ \-\-aspiration " CP" ]
+.SH DESCRIPTION
+.B boards
+compares 18 chess board representations (mailbox 8x8/10x12/16x16, 0x88,
+piece-lists/sets, rotated/rotated-indices bitboards, hyperbola quintessence
+and RBIT, magic, kindergarten, Kogge-Stone, dumb7fill, occupancy-of-any-line,
+classical ray attacks, vector attacks 15x15, NEON quad-bitboards) through a
+common engine interface. It runs perft node counts (with optional leaf
+bulk-counting), mobility/eval micro-benchmarks, a generic fail-soft
+alpha-beta search with quiescence and incremental eval, and EPD test suites
+(validation, cross-engine diff, search quality/bench). All modes can export
+machine-readable CSV.
+.SH MODES
+.TP
+.B default (perft)
+Runs perft to \fIdepth\fR (default 6) from \fIfen\fR (default: start position)
+for every selected engine and prints a comparison table (period, nodes, time,
+NPS bulk and no-bulk, bulk ratio, mobility time). Leaf bulk-counting is
+enabled by default; \fB\-\-no-bulk\fR measures make/unmake at the leaves too.
+.TP
+.B search
+Runs the generic search (fail-soft negamax alpha-beta, captures/promotions
+quiescence with delta pruning, iterative deepening + PV, incremental eval,
+PV/MVV-LVA/killers/history ordering, optional aspiration windows) to
+\fIdepth\fR. Prints best move (UCI), depth, nodes, time, NPS and score per
+engine. With \fB\-\-runs\fR/\fB\-\-warmup\fR, repeats runs and reports
+min/median/max and median NPS.
+.TP
+.B eval
+Measures \fIeval\fR throughput (\fIreps\fR calls, default 1000000) on \fIfen\fR:
+evaluations, time, evals/s and the resulting score.
+.TP
+.B suite perft
+Runs an EPD suite (default \fItests/perft-suite.epd\fR): for each case,
+computes perft at the file depth (capped by \fB\-d\fR) and validates against
+the expected node counts. Chess960-tagged cases are skipped unless
+\fB\-\-include-960\fR.
+.TP
+.B suite diff
+Cross-checks every selected engine against the first selected one
+(reference): identical perft node counts and identical mobility counts
+(white/black, \fB\-\-mobility-reps\fR iterations, default 1000).
+.TP
+.B suite search
+Runs the search suite (default \fItests/search-suite.epd\fR): for each case
+and engine, checks that a best move is produced, that it is legal, and that
+it matches the expected \fIbm\fR when provided; reports score, nodes, median
+time and median NPS. If the default perft-suite path is given in search mode,
+it is automatically replaced by \fItests/search-suite.epd\fR.
+.TP
+.B suite all
+Runs both \fBperft\fR and \fBdiff\fR (not \fBsearch\fR).
+.SH OPTIONS
+.TP
+.BI \-e " prefix"
+Run only engines whose name contains \fIprefix\fR
+(comma-separated list allowed).
+.TP
+.B \-t
+Run the built-in perft self-test against reference values, then exit.
+.TP
+.B \-M
+Benchmark the two magic-bitboard initialization enumeration methods
+(index/transform vs carry-rippler), then exit.
+.TP
+.BI \-\-csv " file"
+Write machine-readable CSV rows to \fIfile\fR (formats below).
+.TP
+.B \-\-no-bulk
+(perft) Disable leaf bulk-counting; measures make/unmake at the leaves.
+.TP
+.BI \-\-runs " N" , \-\-warmup " N"
+(search, suite search) Repeat benchmark runs after \fIN\fR warmup runs;
+report min/median/max and median NPS.
+.TP
+.BI \-\-movetime-ms " MS"
+(search) Time limit per run in milliseconds (0 = unlimited).
+.TP
+.BI \-\-max-nodes " N"
+(search) Node limit per run (0 = unlimited).
+.TP
+.BI \-\-aspiration " CP"
+(search) Aspiration window in centipawns (0 = off, default 25 in search mode).
+.TP
+.BI \-d " depth"
+Suite maximum depth (caps the per-case file depth).
+.TP
+.B \-\-moves-depth " N"
+(Suite) Accepted but currently unused by the perft suite (reserved).
+.TP
+.BI \-\-mobility-reps " N"
+(Suite diff) Mobility benchmark iterations per position (default 1000).
+.TP
+.B \-\-include-960
+(Suite) Include Chess960-tagged cases.
+.TP
+.B \-h, \-\-help
+Print usage and exit.
+.SH SUITE FILE FORMATS
+.TP
+.I tests/perft-suite.epd
+Semicolon-separated lines (\fB#\fR starts a comment):
+.br
+\fIfen;depth;expected_nodes;chess960(0/1)\fR
+.TP
+.I tests/search-suite.epd
+Semicolon-separated lines:
+.br
+\fIfen;depth;bm(optional uci);id(optional)\fR
+.br
+An empty \fIbm\fR means no best-move assertion (smoke bench/quality only).
+.SH CSV FORMATS
+.TP
+perft
+mode,engine,period,fen,depth,nodes,time_s,nps,time_nobulk_s,nps_nobulk,bulk_ratio,mobility_ms
+.TP
+eval
+mode,engine,fen,reps,time_s,evals_per_s,score
+.TP
+search
+mode,engine,fen,best,depth,seldepth,nodes,time_s,nps,score,time_min_s,time_max_s,time_med_s,nps_med,runs,warmup,stopped
+.TP
+suite perft
+mode,engine,fen,depth,expected,got,time_s,nps,ok,skipped,detail
+.TP
+suite diff
+mode,engine,fen,depth,ref_nodes,got_nodes,ref_mob_w,ref_mob_b,got_mob_w,got_mob_b,ok,detail
+.TP
+suite search
+mode,engine,fen,id,depth,best,score,nodes,time_med_s,nps_med,ok,detail
+.SH EXAMPLES
+.TP
+.B boards 5
+Perft depth 5 from the start position, all engines.
+.TP
+.B "boards 6 \-e Magic"
+Perft depth 6, only engines whose name contains "Magic".
+.TP
+.B "boards 6 \-\-no-bulk \-e Kindergarten"
+Perft depth 6 measuring make/unmake at the leaves.
+.TP
+.B boards search 6 FEN
+Search depth 6 on a custom position, e.g. the kiwipete position
+.RI ( r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 ).
+.TP
+.B "boards search 6 \-\-runs 5 \-\-warmup 1 \-\-aspiration 25"
+Stabilized search bench (5 runs + 1 warmup, aspiration window 25 cp).
+.TP
+.B "boards eval 2000000"
+Eval benchmark, 2,000,000 iterations on the start position.
+.TP
+.B "boards suite perft tests/perft-suite.epd -d 4"
+Run the perft suite up to depth 4.
+.TP
+.B "boards suite search tests/search-suite.epd \-\-runs 3 \-\-warmup 1"
+Search quality validation + NPS bench on the integrated suite.
+.TP
+.B "boards suite diff tests/perft-suite.epd \-\-mobility-reps 200"
+Cross-engine node and mobility cross-check.
+.TP
+.B ./bench_full.sh
+Complete 6-step protocol on all 18 engines with raw metrics, per-group
+(bitboards vs non-bitboards) and weighted rankings; outputs to results/.
+.SH FILES
+.TP
+.I eng.h
+Common engine interface; includes \fIcompat.h\fR (portability layer:
+builtins wrappers, monotonic time; clang/GCC/MSVC).
+.TP
+.I tests/perft-suite.epd
+Perft validation suite (fen;depth;nodes;chess960).
+.TP
+.I tests/search-suite.epd
+Search quality/bench suite (fen;depth;bm;id).
+.TP
+.I bench.sh
+Eval + search benchmark script over 4 predefined FEN positions.
+.TP
+.I bench_all.sh
+Full per-engine benchmark (perft/eval/search/suites) writing results under results/.
+.TP
+.I bench_quality.sh
+Quality validation on the search suite + top 5.
+.TP
+.I bench_search_suite.sh
+Stabilized search bench on the position suite + top 5 + node-consistency note.
+.TP
+.I bench_full.sh
+Complete 6-step protocol + raw metrics + per-metric, per-group and weighted
+rankings (weights and qualitative scores editable in the script).
+.TP
+.I build_msvc.bat
+Windows MSVC (x64) build (VS 2019 16.8+).
+.TP
+.I results/
+Benchmark outputs (CSV + logs), one directory per run.
+.SH NOTES
+.B board_qbb.c
+(Quad-Bitboards, NEON) is compiled only on arm64/aarch64
+(\fB__aarch64__\fR guard; MSVC ARM64 defines \fB_M_ARM64\fR instead, so the
+engine is compiled out there too).
+.br
+Hyperbola RBIT relies on the ARM64
+.I rbit
+instruction for its speed; on other CPUs it compiles but is slower.
+.br
+Portability: a \fIcompat.h\fR layer wraps all GNU/Clang builtins
+(popcount/ctz/clz/bitreverse) and monotonic time, so the code builds with
+clang, GCC (SWAR bit-reverse fallback for GCC < 17) and MSVC x64
+(\fIbuild_msvc.bat\fR); WSL2 and MSYS2/clang work unmodified.
+.br
+Recommended base representation for building an engine: \fBRotated
+Bitboards\fR (best weighted ranking in the full 18-engine bench: 3rd in
+search within 0.7 % of the leader, 2nd in perft, fastest mobility, fully
+portable C). Best non-bitboard: 16x16 (raw perft leader, but ~10x slower
+eval). Kindergarten bitboards are the simplest bitboard base (proven by the
+sungorus engine) and measure within 2 % of sungorus' own implementation.
+.SH SEE ALSO
+.BR bench.sh (1),
+.BR bench_all.sh (1),
+.BR bench_quality.sh (1),
+.BR bench_search_suite.sh (1),
+.BR bench_full.sh (1),
+.BR build_msvc.bat (1)

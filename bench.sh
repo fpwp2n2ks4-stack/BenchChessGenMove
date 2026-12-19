@@ -1,12 +1,12 @@
 #!/bin/sh
-# bench.sh — protocole de benchmark eval + search.
-# Usage: ./bench.sh [depth] [eval_reps] [filtre]
-#   depth      profondeur de recherche (défaut 6)
-#   eval_reps  itérations du benchmark eval (défaut 2000000)
-#   filtre     préfixes -e séparés par des virgules (défaut: tous les moteurs,
-#              ceux sans eval/in_check apparaissent en "n/a")
-# Exemples:
-#   ./bench.sh                          # tous les moteurs, depth 6, 2M reps
+# bench.sh -- eval + search benchmark protocol.
+# Usage: ./bench.sh [depth] [eval_reps] [filter]
+#   depth      search depth (default 6)
+#   eval_reps  eval benchmark iterations (default 2000000)
+#   filter     comma-separated -e prefixes (default: all engines;
+#              engines without eval/in_check show up as "n/a")
+# Examples:
+#   ./bench.sh                          # all engines, depth 6, 2M reps
 #   ./bench.sh 7 2000000 "8x8 Mailbox,Magic,Rotated Bitboards,Piece-Lists,Quad"
 
 cd "$(dirname "$0")"

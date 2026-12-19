@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "compat.h"
+
 typedef uint64_t U64;
 
 /* ------------------------------------------------------------------ */
@@ -95,6 +97,9 @@ struct Engine {
     void   (*move_to_uci)(int move, char *buf);
     int    (*eval)(void *b);            /* score in centipawns, POV side to move */
     int    (*in_check)(void *b);        /* king of side to move is attacked */
+    /* Optional: legal captures + promotions only (quiescence "caps_only"
+       generator).  NULL = search derives them from gen_legal + filter. */
+    int    (*gen_caps)(void *b, int *moves);
 };
 
 /* Shared type tables (common.c) */
@@ -118,26 +123,83 @@ int  fen_parse(const char *fen, Fen8 *f8);
 void move_to_uci8(int from, int to, int promo, char *buf);
 void init_shared(void);
 
-typedef struct { U64 nodes; double time; double mob_time; } Report;
+/* Perft leaf bulk-counting toggle (1=enabled, 0=disable for make/unmake-at-leaf measurement) */
+extern int g_perft_bulk;
+
+typedef struct { U64 nodes; double time; double mob_time; U64 nodes_nobulk; double time_nobulk; } Report;
 Report perft_report(const Engine *e, void *board, int depth);
 double mobility_bench(const Engine *e, void *board, int reps, U64 *wval, U64 *bval);
 double eval_bench(const Engine *e, void *board, int reps, int *score);
 int selftest_engines(const Engine *const *engs, int n);
+
+typedef struct {
+    char fen[256];
+    int depth;
+    U64 nodes;
+    int chess960;
+    int has_depth;
+    int has_nodes;
+    char bm[16];      /* optional best-move UCI (search suite) */
+    char id[64];      /* optional case id */
+} SuiteCase;
+
+typedef struct {
+    int cases;
+    int checks;
+    int failures;
+    int skipped;
+} SuiteResult;
+
+int suite_load(const char *path, SuiteCase *out, int max_out);
+SuiteResult perft_suite(const Engine *const *engs, int n, const char *path,
+                        int max_depth, int include_960, int moves_depth,
+                        int csv, const char *csv_path);
+SuiteResult diff_suite(const Engine *const *engs, int n, const char *path,
+                       int max_depth, int include_960, int moves_depth,
+                       int mobility_reps, int csv, const char *csv_path);
+
+typedef struct {
+    int   cases;
+    int   checks;
+    int   failures;
+    int   skipped;
+} SearchSuiteResult;
+
+SearchSuiteResult search_suite(const Engine *const *engs, int n, const char *path,
+                               int max_depth, int runs, int warmup, int aspiration,
+                               int movetime_ms, U64 max_nodes,
+                               int csv, const char *csv_path);
 
 extern const char *START_FEN;
 
 /* ------------------------------------------------------------------ */
 /* Search (search.c)                                                   */
 /* ------------------------------------------------------------------ */
+#define SEARCH_MAX_PLY 128
+
+typedef struct {
+    int   max_depth;
+    U64   max_nodes;     /* 0 = unlimited */
+    double max_time_s;   /* 0 = unlimited */
+    int   aspiration;    /* window in cp (0 = off, e.g. 25) */
+} SearchOpts;
+
 typedef struct {
     int   best_move;   /* 0 if no legal move */
     int   depth;       /* depth reached */
+    int   seldepth;    /* max ply reached in qsearch */
     U64   nodes;       /* total nodes searched */
     double time;       /* seconds */
     int   score;       /* score in centipawns, POV side to move at root */
+    int   stopped;     /* 1 if stopped by time/node limit */
+    int   pv[SEARCH_MAX_PLY];
+    int   pv_len;
 } SearchResult;
 
-SearchResult search_run(const Engine *e, void *board, int max_depth);
+void search_opts_default(SearchOpts *o);
+
+/* root_color = WHITE/BLACK. start_pos (optional) enables richer incremental eval. */
+SearchResult search_run(const Engine *e, void *board, int root_color, const Fen8 *start_pos, const SearchOpts *opts);
 
 /* All engines */
 extern const Engine engine_8x8;     /* Mailbox 8x8, square centric */

@@ -99,7 +99,8 @@ static void add_mv(int *mv, int *n, int from, int to, int pt, int pr, int cap,
     mv[(*n)++] = MV(from, to, pt, pr, cap, ca, ep);
 }
 
-static int gen_pseudo(const BT *b, int *mv) {
+/* caps_only: generate just captures, promotions and en passant (quiescence) */
+static int gen_pseudo(const BT *b, int *mv, int caps_only) {
     int n = 0;
     int me = b->turn, opp = me ^ 1;
     int mycol = (me == WHITE) ? WFLAG : BFLAG;
@@ -124,10 +125,10 @@ static int gen_pseudo(const BT *b, int *mv) {
                     add_mv(mv, &n, s, to, T_PAWN, T_KNIGHT, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_ROOK, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_BISHOP, 0, 0, 0);
-                } else {
+                } else if (!caps_only) {
                     add_mv(mv, &n, s, to, T_PAWN, 0, 0, 0, 0);
                 }
-                if (r == drank && b->sq[to + push] != EDGE && b->sq[to + push] == EMPTY)
+                if (!caps_only && r == drank && b->sq[to + push] != EDGE && b->sq[to + push] == EMPTY)
                     add_mv(mv, &n, s, to + push, T_PAWN, 0, 0, 0, 0);
             }
             for (int df = -1; df <= 1; df += 2) {
@@ -160,7 +161,7 @@ static int gen_pseudo(const BT *b, int *mv) {
                 int to = s + KN_OFF[i];
                 if (b->sq[to] == EDGE) continue;
                 int cap = b->sq[to];
-                if (!cap || PCOL(cap) == opcol)
+                if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
                     add_mv(mv, &n, s, to, T_KNIGHT, 0, cap ? TypeIdx[cap] : 0, 0, 0);
             }
         } else if (pt == T_KING) {
@@ -168,10 +169,10 @@ static int gen_pseudo(const BT *b, int *mv) {
                 int to = s + KING_OFF[i];
                 if (b->sq[to] == EDGE) continue;
                 int cap = b->sq[to];
-                if (!cap || PCOL(cap) == opcol)
+                if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
                     add_mv(mv, &n, s, to, T_KING, 0, cap ? TypeIdx[cap] : 0, 0, 0);
             }
-            if (!attacked(b, king, opp)) {
+            if (!caps_only && !attacked(b, king, opp)) {
                 if (b->flags & (me == WHITE ? CASTLE_WK : CASTLE_BK)) {
                     if (b->sq[s + 1] == EMPTY && b->sq[s + 2] == EMPTY
                         && PCOL(b->sq[s + 3]) == mycol && PTYPE(b->sq[s + 3]) == ROOK
@@ -194,7 +195,8 @@ static int gen_pseudo(const BT *b, int *mv) {
                 for (; b->sq[to] != EDGE; to += DIR_OFF[i]) {
                     int cap = b->sq[to];
                     if (!cap) {
-                        add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
+                        if (!caps_only)
+                            add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
                     } else {
                         if (PCOL(cap) == opcol)
                             add_mv(mv, &n, s, to, pt, 0, TypeIdx[cap], 0, 0);
@@ -290,14 +292,11 @@ static void bt_unmake(void *v, int m) {
     b->turn = me;
 }
 
-static int bt_gen_legal(void *v, int *mv) {
-    BT *b = v;
+static int bt_legal_filter(BT *b, const int *pseudo, int n, int *mv) {
     int mover = b->turn, opp = mover ^ 1;
     int king = b->king[mover];
     int mycol = (mover == WHITE) ? WFLAG : BFLAG;
     int incheck = attacked(b, king, opp);
-    int pseudo[MAX_MOVES];
-    int n = gen_pseudo(b, pseudo);
 
     if (incheck) {
         int out = 0;
@@ -355,12 +354,27 @@ static int bt_gen_legal(void *v, int *mv) {
     return out;
 }
 
+static int bt_gen_legal(void *v, int *mv) {
+    BT *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 0);
+    return bt_legal_filter(b, pseudo, n, mv);
+}
+
+/* captures + promotions only, for the quiescence search */
+static int bt_gen_caps(void *v, int *mv) {
+    BT *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 1);
+    return bt_legal_filter(b, pseudo, n, mv);
+}
+
 static U64 bt_perft(void *v, int depth) {
     BT *b = v;
     if (depth == 0) return 1;
     int mv[MAX_MOVES];
     int n = bt_gen_legal(b, mv);
-    if (depth == 1) return (U64)n;
+    if (depth == 1 && g_perft_bulk) return (U64)n;
     U64 nodes = 0;
     for (int i = 0; i < n; i++) {
         bt_make(b, mv[i]);
@@ -388,7 +402,7 @@ static U64 bt_mobility(void *v, int color) {
         int to = MV_TO(mv[i]);
         atk |= 1ULL << ((to / 10 - 2) * 8 + (to % 10 - 1));
     }
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 static int bt_eval(void *v) {
@@ -415,5 +429,6 @@ static int bt_in_check(void *v) {
 const Engine engine_10x12 = {
     "Mailbox 10x12",
     sizeof(BT), bt_init, bt_from_fen, bt_gen_legal, bt_mobility,
-    bt_make, bt_unmake, bt_perft, bt_move_uci, bt_eval, bt_in_check
+    bt_make, bt_unmake, bt_perft, bt_move_uci, bt_eval, bt_in_check,
+    bt_gen_caps
 };

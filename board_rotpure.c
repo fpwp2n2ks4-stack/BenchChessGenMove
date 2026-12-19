@@ -107,7 +107,7 @@ static void ra_occ(RA *b) {
 static inline U64 line_hyp(U64 occ, U64 mask, int sq) {
     U64 o = occ & mask;
     U64 fwd = o - (2ULL << sq);
-    U64 bwd = __builtin_bitreverse64(__builtin_bitreverse64(o) - (2ULL << (63 - sq)));
+    U64 bwd = port_bitreverse64(port_bitreverse64(o) - (2ULL << (63 - sq)));
     return (fwd ^ bwd) & mask;
 }
 static inline U64 rank_att(const RA *b, int sq) {
@@ -129,7 +129,7 @@ static inline U64 bishop_att(const RA *b, int sq) { return diag_att(b, sq) | ant
 static U64 rook_set(const RA *b, int c) {
     U64 m = b->by[c][T_ROOK - 1] | b->by[c][T_QUEEN - 1], r = 0;
     while (m) {
-        int s = __builtin_ctzll(m);
+        int s = port_ctzll(m);
         m &= m - 1;
         r |= rook_att(b, s);
     }
@@ -138,7 +138,7 @@ static U64 rook_set(const RA *b, int c) {
 static U64 bishop_set(const RA *b, int c) {
     U64 m = b->by[c][T_BISHOP - 1] | b->by[c][T_QUEEN - 1], r = 0;
     while (m) {
-        int s = __builtin_ctzll(m);
+        int s = port_ctzll(m);
         m &= m - 1;
         r |= bishop_att(b, s);
     }
@@ -207,7 +207,8 @@ static void add_mv(int *mv, int *n, int from, int to, int pt, int pr, int cap,
     mv[(*n)++] = MV(from, to, pt, pr, cap, ca, ep);
 }
 
-static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
+/* caps_only: generate just captures, promotions and en passant (quiescence) */
+static int gen_pseudo(const RA *b, int *mv, int caps_only, U64 oppRSet, U64 oppBSet) {
     int n = 0;
     int me = b->turn, opp = me ^ 1;
     int push = (me == WHITE) ? 8 : -8;
@@ -215,12 +216,12 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     int drank = (me == WHITE) ? 1 : 6;
     U64 own = b->colorOcc[me], their = b->colorOcc[opp];
     U64 occ = b->occ;
-    int king = __builtin_ctzll(b->by[me][5]);
+    int king = port_ctzll(b->by[me][5]);
 
     /* pawns */
     U64 pawns = b->by[me][0];
     while (pawns) {
-        int s = __builtin_ctzll(pawns);
+        int s = port_ctzll(pawns);
         pawns &= pawns - 1;
         int r = s >> 3, f = s & 7;
         int rr = r + (me == WHITE ? 1 : -1);
@@ -231,15 +232,15 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
                 add_mv(mv, &n, s, to, T_PAWN, T_KNIGHT, 0, 0, 0);
                 add_mv(mv, &n, s, to, T_PAWN, T_ROOK, 0, 0, 0);
                 add_mv(mv, &n, s, to, T_PAWN, T_BISHOP, 0, 0, 0);
-            } else {
+            } else if (!caps_only) {
                 add_mv(mv, &n, s, to, T_PAWN, 0, 0, 0, 0);
-                if (r == drank && !(occ & (1ULL << (to + push))))
+                if (!caps_only && r == drank && !(occ & (1ULL << (to + push))))
                     add_mv(mv, &n, s, to + push, T_PAWN, 0, 0, 0, 0);
             }
         }
         U64 caps = pawn_att[me][s] & their;
         while (caps) {
-            int to2 = __builtin_ctzll(caps);
+            int to2 = port_ctzll(caps);
             caps &= caps - 1;
             int ct = cap_type(b, opp, to2);
             if (rr == prank) {
@@ -264,11 +265,11 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     /* knights */
     U64 ns = b->by[me][T_KNIGHT - 1];
     while (ns) {
-        int s = __builtin_ctzll(ns);
+        int s = port_ctzll(ns);
         ns &= ns - 1;
-        U64 tgt = knight_att[s] & ~own;
+        U64 tgt = knight_att[s] & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_KNIGHT, 0, ct, 0, 0);
@@ -278,14 +279,14 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     /* king */
     {
         int s = king;
-        U64 tgt = king_att[s] & ~own;
+        U64 tgt = king_att[s] & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_KING, 0, ct, 0, 0);
         }
-        if (!attacked_cached(b, king, opp, oppRSet, oppBSet)) {
+        if (!caps_only && !attacked_cached(b, king, opp, oppRSet, oppBSet)) {
             if (b->flags & (me == WHITE ? CASTLE_WK : CASTLE_BK)) {
                 if (!(occ & ((1ULL << (s + 1)) | (1ULL << (s + 2))))
                     && (b->by[me][3] & (1ULL << (s + 3)))
@@ -306,11 +307,11 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     /* rooks */
     U64 rs = b->by[me][3];
     while (rs) {
-        int s = __builtin_ctzll(rs);
+        int s = port_ctzll(rs);
         rs &= rs - 1;
-        U64 tgt = rook_att(b, s) & ~own;
+        U64 tgt = rook_att(b, s) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_ROOK, 0, ct, 0, 0);
@@ -320,11 +321,11 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     /* bishops */
     U64 bs = b->by[me][T_BISHOP - 1];
     while (bs) {
-        int s = __builtin_ctzll(bs);
+        int s = port_ctzll(bs);
         bs &= bs - 1;
-        U64 tgt = bishop_att(b, s) & ~own;
+        U64 tgt = bishop_att(b, s) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_BISHOP, 0, ct, 0, 0);
@@ -334,11 +335,11 @@ static int gen_pseudo(const RA *b, int *mv, U64 oppRSet, U64 oppBSet) {
     /* queens */
     U64 qs = b->by[me][4];
     while (qs) {
-        int s = __builtin_ctzll(qs);
+        int s = port_ctzll(qs);
         qs &= qs - 1;
-        U64 tgt = (rook_att(b, s) | bishop_att(b, s)) & ~own;
+        U64 tgt = (rook_att(b, s) | bishop_att(b, s)) & (caps_only ? their : ~own);
         while (tgt) {
-            int to = __builtin_ctzll(tgt);
+            int to = port_ctzll(tgt);
             tgt &= tgt - 1;
             int ct = (occ & (1ULL << to)) ? cap_type(b, opp, to) : 0;
             add_mv(mv, &n, s, to, T_QUEEN, 0, ct, 0, 0);
@@ -487,15 +488,10 @@ static void ra_unmake(void *v, int m) {
     b->turn = me;
 }
 
-static int ra_gen_legal(void *v, int *mv) {
-    RA *b = v;
+static int ra_legal_filter(RA *b, const int *pseudo, int n, U64 rSet, U64 bSet, int *mv) {
     int mover = b->turn, opp = mover ^ 1;
-    int king = __builtin_ctzll(b->by[mover][5]);
-    U64 rSet = rook_set(b, opp);
-    U64 bSet = bishop_set(b, opp);
+    int king = port_ctzll(b->by[mover][5]);
     int incheck = attacked_cached(b, king, opp, rSet, bSet);
-    int pseudo[MAX_MOVES];
-    int n = gen_pseudo(b, pseudo, rSet, bSet);
 
     if (incheck) {
         U64 rq = rook_att(b, king);
@@ -506,12 +502,12 @@ static int ra_gen_legal(void *v, int *mv) {
                      | (pawn_att[mover][king] & b->by[opp][0])
                      | (knight_att[king] & b->by[opp][T_KNIGHT - 1])
                      | (king_att[king] & b->by[opp][T_KING - 1]);
-        int ncheck = __builtin_popcountll(checkers);
+        int ncheck = port_popcountll(checkers);
         U64 rest = checkers;
         if (ncheck == 1) {
             U64 sl = rChk | dChk;
             if (sl) {
-                int cs = __builtin_ctzll(sl);
+                int cs = port_ctzll(sl);
                 if (rChk & (1ULL << cs)) rest |= rq & rook_att(b, cs);
                 else                     rest |= dq & bishop_att(b, cs);
             }
@@ -524,7 +520,7 @@ static int ra_gen_legal(void *v, int *mv) {
                       || (ncheck == 1 && (rest & (1ULL << MV_TO(m))));
             if (verify) {
                 ra_make(b, m);
-                if (!attacked(b, __builtin_ctzll(b->by[mover][5]), opp)) mv[out++] = m;
+                if (!attacked(b, port_ctzll(b->by[mover][5]), opp)) mv[out++] = m;
                 ra_unmake(b, m);
             }
         }
@@ -589,12 +585,31 @@ static int ra_gen_legal(void *v, int *mv) {
     return out;
 }
 
+static int ra_gen_legal(void *v, int *mv) {
+    RA *b = v;
+    U64 rSet = rook_set(b, b->turn ^ 1);
+    U64 bSet = bishop_set(b, b->turn ^ 1);
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 0, rSet, bSet);
+    return ra_legal_filter(b, pseudo, n, rSet, bSet, mv);
+}
+
+/* captures + promotions only, for the quiescence search */
+static int ra_gen_caps(void *v, int *mv) {
+    RA *b = v;
+    U64 rSet = rook_set(b, b->turn ^ 1);
+    U64 bSet = bishop_set(b, b->turn ^ 1);
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 1, rSet, bSet);
+    return ra_legal_filter(b, pseudo, n, rSet, bSet, mv);
+}
+
 static U64 ra_perft(void *v, int depth) {
     RA *b = v;
     if (depth == 0) return 1;
     int mv[MAX_MOVES];
     int n = ra_gen_legal(b, mv);
-    if (depth == 1) return (U64)n;
+    if (depth == 1 && g_perft_bulk) return (U64)n;
     U64 nodes = 0;
     for (int i = 0; i < n; i++) {
         ra_make(b, mv[i]);
@@ -616,7 +631,7 @@ static int ra_eval(void *v) {
             U64 bb = b->by[c][t];
             int base = PieceValue[t + 1];
             while (bb) {
-                int sq = __builtin_ctzll(bb);
+                int sq = port_ctzll(bb);
                 bb &= bb - 1;
                 int psq = (c == BLACK) ? (sq ^ 56) : sq;
                 int val = base + PST[t][psq];
@@ -629,7 +644,7 @@ static int ra_eval(void *v) {
 
 static int ra_in_check(void *v) {
     const RA *b = v;
-    int king = __builtin_ctzll(b->by[b->turn][T_KING - 1]);
+    int king = port_ctzll(b->by[b->turn][T_KING - 1]);
     return attacked(b, king, b->turn ^ 1);
 }
 
@@ -642,11 +657,12 @@ static U64 ra_mobility(void *v, int color) {
     b->turn = save;
     U64 atk = 0;
     for (int i = 0; i < n; i++) atk |= 1ULL << MV_TO(mv[i]);
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 const Engine engine_rotpure = {
     "Hyperbola RBIT",
     sizeof(RA), ra_init, ra_from_fen, ra_gen_legal, ra_mobility,
-    ra_make, ra_unmake, ra_perft, ra_move_uci, ra_eval, ra_in_check
+    ra_make, ra_unmake, ra_perft, ra_move_uci, ra_eval, ra_in_check,
+    ra_gen_caps
 };

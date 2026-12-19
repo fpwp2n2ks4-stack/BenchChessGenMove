@@ -3,7 +3,7 @@
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
-/* Mailbox 8x8 — plain array of 64 piece codes.  Off-board handled by  */
+/* Mailbox 8x8 -- plain array of 64 piece codes.  Off-board handled by  */
 /* explicit rank/file bounds checks.  Square = rank*8 + file.          */
 /* ------------------------------------------------------------------ */
 
@@ -116,7 +116,8 @@ static void add_mv(int *mv, int *n, int from, int to, int pt, int pr, int cap,
     mv[(*n)++] = MV(from, to, pt, pr, cap, ca, ep);
 }
 
-static int gen_pseudo(const B8 *b, int *mv) {
+/* caps_only: generate just captures, promotions and en passant (quiescence) */
+static int gen_pseudo(const B8 *b, int *mv, int caps_only) {
     int n = 0;
     int me = b->turn, opp = me ^ 1;
     int mycol = (me == WHITE) ? WFLAG : BFLAG;
@@ -141,10 +142,10 @@ static int gen_pseudo(const B8 *b, int *mv) {
                     add_mv(mv, &n, s, to, T_PAWN, T_KNIGHT, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_ROOK, 0, 0, 0);
                     add_mv(mv, &n, s, to, T_PAWN, T_BISHOP, 0, 0, 0);
-                } else {
+                } else if (!caps_only) {
                     add_mv(mv, &n, s, to, T_PAWN, 0, 0, 0, 0);
                 }
-                if (r == drank && b->sq[to + push] == EMPTY)
+                if (!caps_only && r == drank && b->sq[to + push] == EMPTY)
                     add_mv(mv, &n, s, to + push, T_PAWN, 0, 0, 0, 0);
             }
             for (int df = -1; df <= 1; df += 2) {
@@ -180,8 +181,8 @@ static int gen_pseudo(const B8 *b, int *mv) {
                 if (!onb(tr, tf)) continue;
                 int to = (tr << 3) | tf;
                 int cap = b->sq[to];
-                if (!cap || PCOL(cap) == opcol)
-                    add_mv(mv, &n, s, to, T_KNIGHT, 0, cap ? TypeIdx[cap] : 0, 0, 0);
+                if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
+                    add_mv(mv, &n, s, to, T_KNIGHT, 0, TypeIdx[cap], 0, 0);
             }
         } else if (pt == T_KING) {
             for (int dr = -1; dr <= 1; dr++)
@@ -191,10 +192,10 @@ static int gen_pseudo(const B8 *b, int *mv) {
                     if (!onb(tr, tf)) continue;
                     int to = (tr << 3) | tf;
                     int cap = b->sq[to];
-                    if (!cap || PCOL(cap) == opcol)
-                        add_mv(mv, &n, s, to, T_KING, 0, cap ? TypeIdx[cap] : 0, 0, 0);
+                    if (!caps_only ? (!cap || PCOL(cap) == opcol) : (cap && PCOL(cap) == opcol))
+                        add_mv(mv, &n, s, to, T_KING, 0, TypeIdx[cap], 0, 0);
                 }
-            if (!attacked(b, king, opp)) {
+            if (!caps_only && !attacked(b, king, opp)) {
                 if (b->flags & (me == WHITE ? CASTLE_WK : CASTLE_BK)) {
                     if (b->sq[s + 1] == EMPTY && b->sq[s + 2] == EMPTY
                         && PCOL(b->sq[s + 3]) == mycol && PTYPE(b->sq[s + 3]) == ROOK
@@ -218,7 +219,8 @@ static int gen_pseudo(const B8 *b, int *mv) {
                     int to = (tr << 3) | tf;
                     int cap = b->sq[to];
                     if (!cap) {
-                        add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
+                        if (!caps_only)
+                            add_mv(mv, &n, s, to, pt, 0, 0, 0, 0);
                     } else {
                         if (PCOL(cap) == opcol)
                             add_mv(mv, &n, s, to, pt, 0, TypeIdx[cap], 0, 0);
@@ -316,14 +318,12 @@ static void b8_unmake(void *v, int m) {
     b->turn = me;
 }
 
-static int b8_gen_legal(void *v, int *mv) {
-    B8 *b = v;
+/* legality filter shared by gen_legal and gen_caps (pins / checks / ep) */
+static int b8_legal_filter(B8 *b, const int *pseudo, int n, int *mv) {
     int mover = b->turn, opp = mover ^ 1;
     int king = b->king[mover];
     int mycol = (mover == WHITE) ? WFLAG : BFLAG;
     int incheck = attacked(b, king, opp);
-    int pseudo[MAX_MOVES];
-    int n = gen_pseudo(b, pseudo);
 
     if (incheck) {
         int out = 0;
@@ -388,12 +388,27 @@ static int b8_gen_legal(void *v, int *mv) {
     return out;
 }
 
+static int b8_gen_legal(void *v, int *mv) {
+    B8 *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 0);
+    return b8_legal_filter(b, pseudo, n, mv);
+}
+
+/* captures + promotions only, for the quiescence search */
+static int b8_gen_caps(void *v, int *mv) {
+    B8 *b = v;
+    int pseudo[MAX_MOVES];
+    int n = gen_pseudo(b, pseudo, 1);
+    return b8_legal_filter(b, pseudo, n, mv);
+}
+
 static U64 b8_perft(void *v, int depth) {
     B8 *b = v;
     if (depth == 0) return 1;
     int mv[MAX_MOVES];
     int n = b8_gen_legal(b, mv);
-    if (depth == 1) return (U64)n;
+    if (depth == 1 && g_perft_bulk) return (U64)n;
     U64 nodes = 0;
     for (int i = 0; i < n; i++) {
         b8_make(b, mv[i]);
@@ -434,11 +449,12 @@ static U64 b8_mobility(void *v, int color) {
     b->turn = save;
     U64 atk = 0;
     for (int i = 0; i < n; i++) atk |= 1ULL << MV_TO(mv[i]);
-    return __builtin_popcountll(atk);
+    return port_popcountll(atk);
 }
 
 const Engine engine_8x8 = {
     "8x8 Mailbox (square centric)",
     sizeof(B8), b8_init, b8_from_fen, b8_gen_legal, b8_mobility,
-    b8_make, b8_unmake, b8_perft, b8_move_uci, b8_eval, b8_in_check
+    b8_make, b8_unmake, b8_perft, b8_move_uci, b8_eval, b8_in_check,
+    b8_gen_caps
 };
